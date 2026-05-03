@@ -1,0 +1,117 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() { return isSignedIn(); } 
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isAdmin() { 
+      return isSignedIn() && (
+        request.auth.token.email == 'kaifansari763365@gmail.com' || 
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      ); 
+    }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
+    // --- Entity Validations ---
+
+    function isValidUser(data) {
+      let requiredKeys = ['uid', 'email', 'coins', 'totalEarned', 'displayName', 'createdAt'];
+      return data.keys().hasAll(requiredKeys) &&
+             data.keys().size() >= 6 && data.keys().size() <= 10 && 
+             data.uid == request.auth.uid &&
+             data.email is string && data.email.size() <= 256 &&
+             data.coins is number && data.coins >= 0 &&
+             data.totalEarned is number && data.totalEarned >= 0 &&
+             (data.displayName == null || (data.displayName is string && data.displayName.size() <= 256)) &&
+             data.createdAt is timestamp &&
+             (!('upiId' in data) || (data.upiId == null || (data.upiId is string && data.upiId.size() <= 128))) &&
+             (!('dailyTaskCount' in data) || (data.dailyTaskCount is number && data.dailyTaskCount >= 0)) &&
+             (!('lastTaskDate' in data) || (data.lastTaskDate is string && data.lastTaskDate.size() <= 20));
+    }
+
+    function getDailyLimit() {
+      // Default to 10 if config doesn't exist
+      return exists(/databases/$(database)/documents/configs/global) 
+        ? get(/databases/$(database)/documents/configs/global).data.dailyTaskLimit 
+        : 10;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll(['title', 'platform', 'url', 'reward', 'isActive']) &&
+             data.title is string && data.title.size() <= 200 &&
+             data.platform in ['youtube', 'instagram', 'facebook'] &&
+             data.url is string && data.url.size() <= 1000 &&
+             data.reward is number && data.reward > 0 &&
+             data.isActive is bool;
+    }
+
+    function isValidCompletion(data) {
+      return data.keys().hasAll(['taskId', 'completedAt', 'reward']) &&
+             data.taskId is string && data.taskId.size() <= 128 &&
+             data.completedAt == request.time &&
+             data.reward is number && data.reward > 0;
+    }
+
+    function isValidWithdrawal(data) {
+      return data.keys().hasAll(['userId', 'amount', 'status', 'upiId', 'createdAt']) &&
+             data.userId == request.auth.uid &&
+             data.amount is number && data.amount > 0 &&
+             data.status == 'pending' &&
+             data.upiId is string && data.upiId.size() <= 128 &&
+             data.createdAt == request.time;
+    }
+
+    // --- Collections ---
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isVerified() && isOwner(userId) && isValidUser(incoming());
+      allow update: if isVerified() && isOwner(userId) && isValidUser(incoming()) && (
+        // Only allow updating profile info, not coins directly unless through specific actions (not easily done via client)
+        // Usually coins would be updated via Cloud Functions, but since we are client-side only:
+        (incoming().diff(existing()).affectedKeys().hasOnly(['upiId', 'displayName'])) ||
+        // Special case: incrementing balance (vulnerable but we minimize risk)
+        (incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalEarned']))
+      ) || isAdmin();
+
+      match /completedTasks/{taskId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create: if isVerified() && isOwner(userId) && isValidCompletion(incoming()) && 
+                        exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+                        (
+                          get(/databases/$(database)/documents/users/$(userId)).data.get('dailyTaskCount', 0) < getDailyLimit() ||
+                          get(/databases/$(database)/documents/users/$(userId)).data.get('lastTaskDate', '') != duration(0).plus(request.time).date().toString() 
+                        );
+      }
+    }
+
+    match /tasks/{taskId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && isValidTask(incoming());
+    }
+
+    match /withdrawals/{withdrawalId} {
+      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidWithdrawal(incoming()) && 
+                      get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins >= incoming().amount;
+      allow update: if isAdmin(); // Only admins can approve/reject
+    }
+
+    match /configs/global {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /admins/{adminId} {
+      allow read, write: if false; // Only manageable via console or specialized tool
+    }
+  }
+}

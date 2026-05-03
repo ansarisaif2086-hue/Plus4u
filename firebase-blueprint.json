@@ -1,0 +1,91 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile and coin balance",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "coins": { "type": "number", "description": "Current balance" },
+        "totalEarned": { "type": "number", "description": "Lifetime earnings" },
+        "upiId": { "type": "string" },
+        "dailyTaskCount": { "type": "number", "default": 0 },
+        "lastTaskDate": { "type": "string", "description": "Format YYYY-MM-DD" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "coins", "totalEarned"]
+    },
+    "GlobalConfig": {
+      "title": "GlobalConfig",
+      "description": "App-wide configuration",
+      "type": "object",
+      "properties": {
+        "dailyTaskLimit": { "type": "number", "default": 10 }
+      }
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Available social media tasks",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "platform": { "type": "string", "enum": ["youtube", "instagram", "facebook"] },
+        "url": { "type": "string" },
+        "reward": { "type": "number", "description": "Coins rewarded upon completion" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["title", "platform", "url", "reward", "isActive"]
+    },
+    "CompletedTask": {
+      "title": "CompletedTask",
+      "description": "Record of a task completed by a user",
+      "type": "object",
+      "properties": {
+        "taskId": { "type": "string" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "reward": { "type": "number" },
+        "platform": { "type": "string" }
+      },
+      "required": ["taskId", "completedAt", "reward"]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "Request to withdraw coins for real money",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "amount": { "type": "number", "description": "Amount in coins" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "upiId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "amount", "status", "upiId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profiles"
+    },
+    "/users/{userId}/completedTasks/{taskId}": {
+      "schema": "CompletedTask",
+      "description": "Log of completed tasks per user"
+    },
+    "/tasks/{taskId}": {
+      "schema": "Task",
+      "description": "Global tasks library"
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": "WithdrawalRequest",
+      "description": "Withdrawal history and requests"
+    },
+    "/configs/global": {
+      "schema": "GlobalConfig",
+      "description": "Global settings"
+    }
+  }
+}
